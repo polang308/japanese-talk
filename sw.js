@@ -9,7 +9,7 @@ self.addEventListener('fetch',e=>{
   if(u.pathname.endsWith('/version.json'))return;
   e.respondWith((async()=>{
     const c=await caches.open(C),key=font?e.request:u.origin+u.pathname,old=await c.match(key);
-    if(old&&font)return old; // 글꼴은 바뀌지 않으므로 저장해 둔 것을 쓴다
+    if(old&&(font||u.pathname.endsWith('.mp3')))return old; // 글꼴과 음성은 바뀌지 않으므로 저장해 둔 것을 쓴다
     const net=fetch(font?e.request:new Request(u.href,{cache:'no-cache'})).then(async r=>{if(r.ok||r.type==='opaque')await c.put(key,r.clone());return r});
     if(!old)return net;
     e.waitUntil(net.catch(()=>{}));

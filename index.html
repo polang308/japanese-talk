@@ -61,6 +61,7 @@ svg.i{width:22px;height:22px;display:block;flex:none;fill:none;stroke:currentCol
 .pop h2{font-size:20px;line-height:1.35}.pop p{font-size:15px;line-height:1.55;margin-top:4px}
 .pop div{display:flex;gap:10px;margin-top:14px}.pop .btn{flex:1;background:#fff;color:#14213a}.pop .btn.alt{background:none;border:2px solid currentColor;color:inherit}
 .more{margin:14px 16px 20px;padding:20px 16px;border-radius:16px;background:var(--soft);color:var(--blue);font-weight:700;line-height:1.6;text-align:center}
+.cred{margin:0 16px 28px;font-size:13px;color:var(--sub);text-align:center}
 .set{margin:14px 16px 24px;border-top:1px solid var(--line)}
 .set button{width:100%;min-height:56px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line)}
 .sw{width:48px;height:28px;border-radius:14px;background:var(--line);position:relative;flex:none}
@@ -201,28 +202,29 @@ const half=t=>Math.ceil(t.p.length/2);
 // 소리
 let tt;
 const toast=m=>{$('#toast').textContent=m;clearTimeout(tt);tt=setTimeout(()=>$('#toast').textContent='',3200)};
-const syn=window.speechSynthesis;
-let voices=[];
-const loadV=()=>{voices=syn?syn.getVoices():[]};
-loadV(); if(syn&&syn.addEventListener)syn.addEventListener('voiceschanged',loadV);
-const canSay=()=>{loadV();return voices.some(v=>/^ja/i.test(v.lang))};
-function say(s,rate=.95,quiet){
-  if(!syn||!window.SpeechSynthesisUtterance){if(!quiet)toast('여기서는 소리를 낼 수 없어요. 크롬이나 사파리에서 열어 주세요.');return}
-  loadV();
-  const v=voices.find(v=>/^ja/i.test(v.lang));
-  if(voices.length&&!v){if(!quiet)toast('이 기기에 일본어 음성이 없어요. 기기 설정에서 일본어 음성을 받아 주세요.');return}
-  syn.cancel();
-  const u=new SpeechSynthesisUtterance(plain(s));u.lang='ja-JP';u.rate=rate;if(v)u.voice=v;
-  syn.speak(u);
+// 음성 파일(audio 폴더)을 앱이 직접 재생함. 휴대폰의 일본어 음성이나 언어팩은 필요 없음. 파일 이름은 문장으로 계산함
+const sid=s=>{let a=0x811c9dc5;for(const c of plain(s))a=Math.imul(a^c.codePointAt(0),0x01000193)>>>0;return a.toString(16).padStart(8,'0')};
+const au=new Audio(), clips=new Map();
+let sayN=0, wait=false, woke=false;
+const clip=s=>{const k=sid(s);if(!clips.has(k)){const p=fetch(`audio/${k}.mp3`).then(r=>{if(!r.ok)throw 0;return r.blob()}).then(b=>URL.createObjectURL(new Blob([b],{type:'audio/mpeg'})));p.catch(()=>clips.delete(k));clips.set(k,p)}return clips.get(k)};
+// 휴대폰은 화면을 한 번 눌러야 소리가 허용되므로, 처음 누를 때 소리 없는 파일을 재생해 둠
+const wake=()=>{if(woke)return;woke=true;au.src='data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==';au.play().catch(()=>{woke=false})};
+addEventListener('click',wake,true);
+const hush=()=>{sayN++;wait=false;au.pause()}, busy=()=>wait||(!au.paused&&!au.ended);
+async function say(s,rate=1,quiet){
+  hush();const n=sayN;wait=true;
+  try{const u=await clip(s);if(n!==sayN)return;au.src=u;au.defaultPlaybackRate=au.playbackRate=rate;au.preservesPitch=true;await au.play()}
+  catch(e){if(n===sayN&&!quiet&&e.name!=='AbortError')toast('소리를 내지 못했어요. 인터넷과 휴대폰 소리를 확인하고 다시 눌러 주세요.')}
+  finally{if(n===sayN)wait=false}
 }
-const autoSay=s=>{if(S.auto)say(s,.95,true)};
+const autoSay=s=>{if(S.auto)say(s,1,true)};
 
 // 문제 만들기. 종류: card 표현 카드, jk 뜻 고르기, kj 일본어 고르기, hear 듣고 고르기, tile 문장 만들기, pair 짝 맞추기, sit 상황에 맞는 말 고르기
 function build(t,l){
   const P=t.p.map(p=>p[0]), h=half(t), q=[];
   const opt=(p,pool)=>shuf([p,...shuf(pool.filter(x=>x!==p)).slice(0,2)]);
   const ask=(k,p,pool=P)=>({k,p,o:opt(p,pool)});
-  const hear=p=>ask(canSay()?'hear':'jk',p);
+  const hear=p=>ask('hear',p);
   const tile=p=>{
     const c=chunks(ph(t,p)), own=c.map(x=>x[0]), end=['お{願|ねが}いします','ください'], hasEnd=own.some(x=>end.includes(x));
     const other=[];
@@ -250,7 +252,7 @@ function build(t,l){
 
 // 화면 상태 V
 let V={v:'home'}, anim=false, dockIn=false, timer=0, q='', filt='all';
-const go=n=>{clearTimeout(timer);document.querySelector('.party')?.remove();if(syn)syn.cancel();V=n;draw()};
+const go=n=>{clearTimeout(timer);document.querySelector('.party')?.remove();hush();V=n;draw()};
 const pr=s=>S.pron?`<div class="pr">${s}</div>`:'';
 const curOk=()=>{
   const c=S.cur,t=c&&c.ver===VER&&theme(c.t);if(!t)return null;
@@ -317,7 +319,7 @@ home(){
   const x=V.x??nowId();
   return `<div class="page"><div class="hero">${HERO}<h1>여행 일본어 톡</h1></div><ol class="chs">${THEMES.map((t,i)=>{
     const st=state(t),n=cnt(t),ex=t.id===x;
-    return `<li class="ch ${st}${ex?' ex':''}${ex&&did(t,0)?' beg':''}" id="u-${t.id}"><button class="stop" data-a="tog" data-t="${t.id}" aria-expanded="${ex}"><span class="dot">${st==='past'?ic('ok'):i+1}</span><span class="tx"><b>${t.name}</b><small>${st==='past'?'단원을 마쳤어요':n||st==='now'?`${st==='now'?'이번에 할 단원이에요. ':''}소유닛 ${n}/5`:'아직 안 했어요'}</small></span><span class="car">${ic('down')}</span></button>${ex?`<p class="ab">${t.about}</p><ol>${LES.map((L,l)=>{const c=subState(t,l);return `<li class="sb ${c}" id="s-${t.id}-${l}"><button class="sub" data-a="pop" data-t="${t.id}" data-l="${l}" aria-expanded="false"><span class="dot">${c==='past'?ic('ok'):l+1}</span><span class="tx"><b>${L}</b>${doing(t,l)?'<small>하던 중이에요</small>':c==='now'?'<small>이번에 할 차례예요</small>':''}</span></button></li>`}).join('')}</ol>`:''}</li>`}).join('')}</ol><p class="more">더 추가하고 싶은 단원이 있으면<br>제작자에게 연락해 주세요!</p><div class="set">${sw('pron','한글 발음 보기')}${sw('mean','상대가 한 말의 뜻 바로 보기')}${sw('auto','소리 자동으로 듣기')}</div></div>${tabs('home')}`},
+    return `<li class="ch ${st}${ex?' ex':''}${ex&&did(t,0)?' beg':''}" id="u-${t.id}"><button class="stop" data-a="tog" data-t="${t.id}" aria-expanded="${ex}"><span class="dot">${st==='past'?ic('ok'):i+1}</span><span class="tx"><b>${t.name}</b><small>${st==='past'?'단원을 마쳤어요':n||st==='now'?`${st==='now'?'이번에 할 단원이에요. ':''}소유닛 ${n}/5`:'아직 안 했어요'}</small></span><span class="car">${ic('down')}</span></button>${ex?`<p class="ab">${t.about}</p><ol>${LES.map((L,l)=>{const c=subState(t,l);return `<li class="sb ${c}" id="s-${t.id}-${l}"><button class="sub" data-a="pop" data-t="${t.id}" data-l="${l}" aria-expanded="false"><span class="dot">${c==='past'?ic('ok'):l+1}</span><span class="tx"><b>${L}</b>${doing(t,l)?'<small>하던 중이에요</small>':c==='now'?'<small>이번에 할 차례예요</small>':''}</span></button></li>`}).join('')}</ol>`:''}</li>`}).join('')}</ol><p class="more">더 추가하고 싶은 단원이 있으면<br>제작자에게 연락해 주세요!</p><div class="set">${sw('pron','한글 발음 보기')}${sw('mean','상대가 한 말의 뜻 바로 보기')}${sw('auto','소리 자동으로 듣기')}</div><p class="cred">음성: VOICEVOX:四国めたん, VOICEVOX:玄野武宏</p></div>${tabs('home')}`},
 quiz(){
   const t=theme(V.t),s=V.q[V.i],p=s.p&&ph(t,s.p),A=V.ans;
   let foot;
@@ -380,7 +382,7 @@ function start(id,l){
 }
 const FRESH=()=>({ans:null,put:[],show:false,sel:null,mt:[],off:null});
 // 문제가 새로 나올 때 소리
-function enter(){const s=V.q[V.i];if(!s.p||V.ans)return;const p=ph(theme(V.t),s.p);if(s.k==='hear')say(p[1],.95,true);else if(s.k==='card'||s.k==='jk')autoSay(p[1])}
+function enter(){const s=V.q[V.i];if(!s.p||V.ans)return;const p=ph(theme(V.t),s.p);if(s.k==='hear')say(p[1],1,true);else if(s.k==='card'||s.k==='jk')autoSay(p[1])}
 function answer(ok,pick){
   const t=theme(V.t),s=V.q[V.i],k=t.id+'.'+s.p;
   if(ok){V.good++;if(V.l===4&&!V.miss.includes(s.p))delete S.miss[k]}
@@ -413,7 +415,7 @@ function finish(){
 function advance(){V.pos++;anim=true;draw()}
 function after(min,f){
   const t0=Date.now();
-  const chk=()=>{const d=Date.now()-t0;if(d>=min&&(d>6000||!(S.auto&&syn&&syn.speaking)))f();else timer=setTimeout(chk,100)};
+  const chk=()=>{const d=Date.now()-t0;if(d>=min&&(d>6000||!(S.auto&&busy())))f();else timer=setTimeout(chk,100)};
   clearTimeout(timer);timer=setTimeout(chk,min);
 }
 function step(){
@@ -448,7 +450,7 @@ const ACT={
     else{if(V.sel[1]===id)V.mt.push(id);else V.off=side?[V.sel[1],id]:[id,V.sel[1]];V.sel=null}
     if(V.mt.length===s.ps.length){V.good++;V.ans={ok:true}}
     draw(true)},
-  say:d=>say(d.s),slow:d=>say(d.s,.6),
+  say:d=>say(d.s),slow:d=>say(d.s,.65),
   mean:d=>{V.open[d.i]=1;const x=theme(V.t).d[d.i],b=app.querySelector(`button.mean[data-i="${d.i}"]`),e=document.createElement('div');e.className='mean';e.textContent=x.t[2];b.replaceWith(e)},
   star:(d,b)=>{if(S.star[d.k])delete S.star[d.k];else S.star[d.k]=1;save();b.setAttribute('aria-pressed',!!S.star[d.k])},
   set:(d,b)=>{S[d.k]=!S[d.k];save();b.setAttribute('aria-checked',S[d.k])},
@@ -475,7 +477,7 @@ if(hot&&hot.ready)hot.ready(boot);else boot(hot&&hot.data);
 }
 {
 // 웹앱: 켤 때마다 새 버전이 있는지 보고 저절로 바뀜. 문제를 푸는 중에는 기다렸다가 처음 화면으로 나온 뒤에 바뀜
-const VERSION='1229-a';let last=0,want=false;
+const VERSION='1229-b';let last=0,want=false;
 if(/\.github\.io$/.test(location.hostname)){
   const app=document.getElementById('app');
   const go=()=>{if(!want||!app.querySelector('.tabs,.gfoot')||app.querySelector('.pop'))return;try{if(sessionStorage.getItem('jtalkv')===want)return;sessionStorage.setItem('jtalkv',want)}catch(e){return}location.reload()};
@@ -483,6 +485,8 @@ if(/\.github\.io$/.test(location.hostname)){
   document.addEventListener('visibilitychange',look);addEventListener('pageshow',look);look();
   const ob=new MutationObserver(go);ob.observe(app,{childList:true});
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
+  // 음성 파일을 한가할 때 미리 받아 두어 인터넷이 없어도 들을 수 있게 함
+  setTimeout(async()=>{try{await navigator.serviceWorker.ready;if(!navigator.serviceWorker.controller)return;for(const f of await (await fetch('audio/list.json')).json())if(!await caches.match('audio/'+f))await (await fetch('audio/'+f)).blob()}catch(e){}},4000);
 }
 }
 </script>
